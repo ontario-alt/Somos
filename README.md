@@ -17,7 +17,8 @@ reference/         employee_targets.csv = hand-maintained, not a Vantagepoint ex
 etl/               parse_*.py  = one parser per Vantagepoint export
                    build_warehouse.py = combines tidy tables into data/processed/warehouse.duckdb
 dashboard/app.py   Streamlit entrypoint
-dashboard/report_pages/   weekly.py, monthly.py, quarterly.py, measuring_period.py
+dashboard/report_pages/   weekly.py, collections_priority.py, monthly.py, quarterly.py, measuring_period.py
+dashboard/ar_priority.py   collections scoring + Excel call list (also tools/ar_collections.py, command line)
 dashboard/charts/  reusable Plotly chart components
 config.py          paths, entity list, fiscal year, targets -- edit this, not the code
 ```
@@ -270,6 +271,70 @@ That's it -- one script, then the app. No manual data wrangling.
 Drop the fresh AR/AP aging and cash receipts exports into the same
 `data/raw/` folder and re-run `python etl/build_warehouse.py`. It's the
 same command either way; the weekly page just reads whatever's newest.
+
+## Collections priority
+
+Turns the weekly "All AR Report" (.pdf or .xlsx) into a ranked call list:
+who to call this week, what to do, and why. Keep loading each week's
+report. With two or more weeks loaded, the score also sees money rolling
+into 90+ and which clients paid.
+
+**Two ways to run it:**
+
+- **App:** the **Collections** page. It reads every weekly snapshot in the
+  warehouse, or you can upload report files straight onto the page.
+  **Download call list (Excel)** gives the workbook below.
+- **Command line:** no warehouse needed:
+
+      python -m tools.ar_collections "All_AR_Report_10.26.2026.pdf"
+      python -m tools.ar_collections last_week.pdf this_week.pdf --receipts Cash_Receipts.csv
+      python -m tools.ar_collections ~/OneDrive/AR/            # a folder of weekly reports
+      python -m tools.ar_collections                           # the warehouse
+
+  It prints the top of the list and writes
+  `AR_Collections_Priority_<date>.xlsx` next to the newest report.
+
+**The workbook:** Summary (KPIs, totals by tier, top 10 calls), Call List
+(Call this week + Follow up, with next action and the reasons behind each
+score), Client Ranking (every client), Matters (each matter with its
+client's rank), Week over Week (matters that crossed 90/120, were paid
+down, grew, are new or cleared), and How Scored.
+
+**The score** (0-100 per client; every number is in `config.AR_COLLECTIONS`):
+
+| Part | Max | How |
+|---|---|---|
+| Dollars | 50 | At-risk $ = buckets × risk weight (Current 0%, 31-60 15%, 61-90 40%, 91-120 75%, Over 120 100%), log scaled; full points at $250K |
+| Age | 20 | Oldest bucket holding at least $500: 31-60 = 5 ... Over 120 = 20 |
+| Momentum | 15 | vs last week: first money crossed 90 (+10), more rolled into 90+ (+5), aged balance grew with no payment (+5) |
+| Silence | 15 | No payment seen for 14+ days (half) or 28+ days (full) |
+
+Tiers: **Call this week** (score ≥ 60, or over-90 ≥ `AR_RED_THRESHOLD`, the
+Weekly page's Red), **Follow up** (≥ 30), **Monitor** (anything else past
+30 days), **Current** (nothing past 30 days), **Parked** (see below).
+
+**Payments without a receipts export.** Aging only moves money *into* the
+31+ buckets, so a drop in a client's 31+ balance (or total balance) between
+two weekly snapshots means at least that much was paid, credited or written
+off. Payments hidden by new billing in the same week can't be seen this way.
+Load a cash receipts export to see them.
+
+**Follow-up log** (`reference/collections_notes.csv`, gitignored, editable
+on the Collections page):
+
+    client_name,status,owner,promise_date,promise_amount,next_follow_up,note
+    Acme Holdings LLC,Promise to pay,JD,11/6/2026,25000,,wire promised by CFO
+
+- **Promise to pay** or **Payment plan** in good standing halves the
+  score, and the client is never above Follow up.
+- A promise date that passes with no payment seen adds 15 points. The next
+  action becomes a principal call.
+- **Disputed** keeps the score, but the action becomes "resolve the
+  dispute first".
+- **Hold**, **Write-off review** and **Sent to counsel** park the client
+  off the call list.
+
+GBNF balances are tracked separately and are not scored.
 
 ## What's implemented vs. stubbed
 

@@ -22,3 +22,6 @@ venv/
 # Saved budget inputs (names and pay).
 reference/budget_*/
 reference/owner_draws.csv
+
+# Collections follow-up notes (client names).
+reference/collections_notes.csv

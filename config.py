@@ -140,6 +140,53 @@ MATTER_EARNINGS_IS_PARTIAL = True
 # from this.
 AR_RED_THRESHOLD = 25_000.00
 
+# Collections prioritization (dashboard/ar_priority.py, the Collections
+# page and `python -m tools.ar_collections`). Each client gets a 0-100
+# score from four parts; the weights below are the maximum points each
+# part can contribute. See the README's "Collections priority" section.
+AR_COLLECTIONS = {
+    # How much of each bucket counts as "at risk" dollars. Current is not
+    # yet past due, so it counts for nothing.
+    "bucket_risk_weights": {
+        "current_0_30": 0.0,
+        "days_31_60": 0.15,
+        "days_61_90": 0.40,
+        "days_91_120": 0.75,
+        "over_120": 1.0,
+    },
+    # Dollars: full 50 points at this much at-risk money, log scaled so
+    # big balances still separate from each other while a $10K problem
+    # still scores ~22 points ($50K ~36, $130K ~44).
+    "dollar_points": 50,
+    "dollar_cap": 250_000.00,
+    # Age: points for the oldest bucket holding at least age_min_balance
+    # (so $120 of leftover interest over 120 days doesn't drive the call).
+    "age_min_balance": 500.00,
+    "age_points": {"current_0_30": 0, "days_31_60": 5, "days_61_90": 10, "days_91_120": 15, "over_120": 20},
+    # Momentum vs the prior weekly snapshot (needs two snapshots).
+    "momentum_points_newly_90": 10,   # first money crossed 90 days this week
+    "momentum_points_rolled": 5,      # more money rolled into 90+ this week
+    "momentum_points_aged_grew": 5,   # 31+ balance grew with no payment seen
+    "momentum_max": 15,
+    # Silence: no payment seen (receipts, or a drop in aged balance
+    # between snapshots) for this many days.
+    "silence_points": 15,
+    "silence_days_full": 28,
+    "silence_days_half": 14,
+    # Ignore balance movements smaller than this (rounding, small credits).
+    "payment_tolerance": 1.00,
+    # Tier cut-offs on the final score. Anything Red (config.AR_RED_THRESHOLD)
+    # is always at least "Call this week".
+    "tier_call": 60,
+    "tier_follow_up": 30,
+    # Statuses from reference/collections_notes.csv that pause outreach,
+    # and the score multiplier while a promise / payment plan is in good
+    # standing.
+    "parked_statuses": ["Hold", "Write-off review", "Sent to counsel"],
+    "in_good_standing_multiplier": 0.5,
+    "broken_promise_points": 15,
+}
+
 # ---------------------------------------------------------------------------
 # Entities (billing companies within the Somos Group family)
 # ---------------------------------------------------------------------------
@@ -426,6 +473,9 @@ REFERENCE_DIR = Path(
     os.environ.get("SOMOS_REFERENCE_DIR", Path(__file__).parent / "reference")
 ).expanduser()
 LEAVE_PATH = REFERENCE_DIR / "leave.csv"
+# Collections follow-up log (status / owner / promise to pay per client),
+# read by the collections priority tool and editable on the Collections page.
+COLLECTIONS_NOTES_PATH = REFERENCE_DIR / "collections_notes.csv"
 
 
 def resolve_role(target_type: str | None) -> str | None:

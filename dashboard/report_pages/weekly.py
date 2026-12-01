@@ -304,7 +304,8 @@ def _section_ar_aging():
         "escalate to demand letter or stop-work review). Yellow = aged past 60 days, below "
         "the threshold (follow up before it crosses 90). Green = nothing aged past 60 days. "
         "Change the threshold in `config.AR_RED_THRESHOLD` and every table on this page "
-        "recalculates."
+        "recalculates. The Collections page ranks every client into a call list with next "
+        "actions and an Excel download."
     )
 
     st.markdown("**Concentration -- Ten Largest Client Balances**")
