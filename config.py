@@ -63,7 +63,12 @@ SOURCE_FILE_PATTERNS = {
     # Same report, two names seen in practice: "Trial Balance" and
     # "GL Report" (the latter is this firm's saved-favorite name for it).
     "gl_trial_balance": ["*Trial*Balance*.csv", "*Trial*Balance*.xlsx", "*GL*Report*.xlsx", "*GL*Report*.csv"],
-    "cash_receipts": ["*Receipts*.csv", "*Receipts*.xlsx"],
+    # parse_receipts.py only ever reads CSV (csv.reader on a flat
+    # client/matter-name file) -- scoped to .csv only so it never picks
+    # up "Cash Receipts (Accrual Basis)" exports, which are .xlsx, have
+    # a completely different nested-by-reference-number shape, and are
+    # handled by parse_cash_receipts_by_matter.py below instead.
+    "cash_receipts": ["*Receipts*.csv"],
     "cash_disbursements": ["*Disbursements*.csv", "*Disbursements*.xlsx"],
     "originations": ["*Origination*.xlsx", "*Origination*.csv"],
     # Vantagepoint's "All AR Report" -- matter-level with an explicit
@@ -106,6 +111,13 @@ SOURCE_FILE_PATTERNS = {
     # it doesn't also match the differently-shaped "Total Invoiced ..."
     # multi-tab workbooks.
     "client_invoiced_annual": ["*LLC*Invoiced*.xlsx", "*LLP*Invoiced*.xlsx"],
+    # "Cash Receipts (Accrual Basis)" export -- etl/parse_cash_receipts_by_matter.py.
+    # One file per entity per period, real receipt lines keyed by a real
+    # matter code (not a client/matter-name fuzzy match like the older
+    # "cash_receipts" CSV above). Run per period (seen: one calendar
+    # month per file) -- pull one file per month/period you want covered,
+    # etl finds and merges all of them.
+    "cash_receipts_by_matter": ["*Cash*Receipts*.xlsx"],
 }
 
 # The NTE Tracking Report only covers matters with a not-to-exceed cap

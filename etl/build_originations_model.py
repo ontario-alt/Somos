@@ -435,6 +435,7 @@ def build_originations_by_matter_originator_year(
     cash_receipt_rows: list[dict],
     year: int,
     client_invoiced_rows: list[dict] | None = None,
+    cash_receipts_by_matter_rows: list[dict] | None = None,
 ) -> list[dict]:
     """Applies is_eligible() and then compute_matter_takehome() (collected
     revenue basis only -- see this module's docstring) to every
@@ -446,9 +447,12 @@ def build_originations_by_matter_originator_year(
     matter_earnings, or -- when matter_earnings has nothing for that
     matter -- the real ANNUAL billed total from client_invoiced_rows for
     a single-matter client, see attribute_annual_billed_to_single_matter)
-    and Collected Amount (via cash_receipts) are both resolved; otherwise
-    total_take_home/origination_credit are None with a data_status
-    explaining exactly what's missing."""
+    and Collected Amount are both resolved; otherwise total_take_home/
+    origination_credit are None with a data_status explaining exactly
+    what's missing. Collected Amount prefers cash_receipts_by_matter_rows
+    (etl/parse_cash_receipts_by_matter.py -- real matter CODE, no fuzzy
+    matching needed) over cash_receipt_rows (etl/parse_receipts.py's
+    older client/matter-NAME shape) when a matter has both."""
     exact_index, client_index = build_matter_bridge(matter_rows)
     billed_by_code = {r["matter_code"]: r["invoiced_to_date"] for r in matter_earnings_rows}
     annual_billed_by_code = attribute_annual_billed_to_single_matter(matter_rows, client_invoiced_rows or [])
@@ -460,6 +464,12 @@ def build_originations_by_matter_originator_year(
         key = normalize_join_key(r.get("client_name"), r.get("matter_name"))
         collected_by_key[key] += r.get("amount") or 0.0
 
+    collected_by_code: dict[str, float] = defaultdict(float)
+    for r in cash_receipts_by_matter_rows or []:
+        if r.get("receipt_date") and r["receipt_date"].year != year:
+            continue
+        collected_by_code[r["matter_code"]] += r.get("amount") or 0.0
+
     out = []
     for r in origination_rows:
         matter_code, match_type = bridge_matter(r["client_name"], r["matter_name"], exact_index, client_index)
@@ -470,7 +480,10 @@ def build_originations_by_matter_originator_year(
             if annual["year"] == year:
                 billed = annual["annual_billed"]
                 billed_source = f"annual billed, single-matter client ({annual['year']})"
-        collected = collected_by_key.get(normalize_join_key(r["client_name"], r["matter_name"]))
+        if matter_code and matter_code in collected_by_code:
+            collected = collected_by_code[matter_code]
+        else:
+            collected = collected_by_key.get(normalize_join_key(r["client_name"], r["matter_name"]))
 
         row = {
             "year": year,
@@ -721,7 +734,7 @@ def write_processed(
 
 
 if __name__ == "__main__":
-    from etl import parse_client_invoiced_annual, parse_matter_earnings, parse_matter_earnings_full, parse_matter_list, parse_originations, parse_receipts
+    from etl import parse_cash_receipts_by_matter, parse_client_invoiced_annual, parse_matter_earnings, parse_matter_earnings_full, parse_matter_list, parse_originations, parse_receipts
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -737,6 +750,7 @@ if __name__ == "__main__":
     matter_earnings_by_code.update({r["matter_code"]: r for r in parse_matter_earnings_full.parse()})
     matter_earnings_rows = list(matter_earnings_by_code.values())
     client_invoiced_rows = parse_client_invoiced_annual.parse()
+    cash_receipts_by_matter_rows = parse_cash_receipts_by_matter.parse()
     try:
         cash_receipt_rows = parse_receipts.parse()
     except FileNotFoundError:
@@ -746,7 +760,7 @@ if __name__ == "__main__":
     origination_pct = build_origination_pct_by_matter(origination_rows)
     origination_by_year = build_originations_by_matter_originator_year(
         origination_rows, matter_rows, matter_earnings_rows, cash_receipt_rows, config.ORIGINATIONS_YEAR,
-        client_invoiced_rows,
+        client_invoiced_rows, cash_receipts_by_matter_rows,
     )
     attorney_summary = build_attorney_summary_by_entity(origination_rows, origination_by_year)
 
