@@ -154,6 +154,41 @@ def build_matter_bridge(matter_rows: list[dict]) -> tuple[dict[str, str], dict[s
     return exact, by_client
 
 
+def attribute_annual_billed_to_single_matter(
+    matter_rows: list[dict], client_invoiced_rows: list[dict]
+) -> dict[str, dict]:
+    """A client's real ANNUAL billed total (parse_client_invoiced_annual.py
+    -- "<Entity> Invoiced <month range> <year>") can only be safely
+    attributed to one specific matter when that client has exactly ONE
+    real matter in matter_list: with more than one matter, this report
+    doesn't say how the client's total splits between them, and
+    guessing (e.g. splitting evenly) would fabricate a number this
+    module has otherwise been careful never to invent. Single-matter
+    clients are common enough among smaller clients that this still
+    meaningfully extends real, annual (not life-to-date) billed-$
+    coverage beyond what matter_earnings alone provides.
+
+    Returns matter_code -> {"year", "annual_billed", "client_name"} for
+    the single-matter clients this can be computed for."""
+    matters_by_client: dict[str, list[dict]] = defaultdict(list)
+    for r in matter_rows:
+        if r.get("client_name"):
+            matters_by_client[normalize_join_key(r["client_name"])].append(r)
+
+    out: dict[str, dict] = {}
+    for inv in client_invoiced_rows:
+        candidates = matters_by_client.get(normalize_join_key(inv["client_name"]))
+        if not candidates or len(candidates) != 1:
+            continue
+        matter = candidates[0]
+        out[matter["matter_code"]] = {
+            "year": inv["year"],
+            "annual_billed": inv["year_total"],
+            "client_name": inv["client_name"],
+        }
+    return out
+
+
 def bridge_matter(
     client_name: str | None,
     matter_name: str | None,
@@ -399,6 +434,7 @@ def build_originations_by_matter_originator_year(
     matter_earnings_rows: list[dict],
     cash_receipt_rows: list[dict],
     year: int,
+    client_invoiced_rows: list[dict] | None = None,
 ) -> list[dict]:
     """Applies is_eligible() and then compute_matter_takehome() (collected
     revenue basis only -- see this module's docstring) to every
@@ -407,11 +443,15 @@ def build_originations_by_matter_originator_year(
     Originator Costs have no real source yet, so both default to $0
     (stated in data_status, not hidden) -- see OUTSTANDING_DATA_NEEDS. A
     row only gets a dollar figure when its Cost Basis (billed amount, via
-    matter_earnings) and Collected Amount (via cash_receipts) are both
-    resolved; otherwise total_take_home/origination_credit are None with
-    a data_status explaining exactly what's missing."""
+    matter_earnings, or -- when matter_earnings has nothing for that
+    matter -- the real ANNUAL billed total from client_invoiced_rows for
+    a single-matter client, see attribute_annual_billed_to_single_matter)
+    and Collected Amount (via cash_receipts) are both resolved; otherwise
+    total_take_home/origination_credit are None with a data_status
+    explaining exactly what's missing."""
     exact_index, client_index = build_matter_bridge(matter_rows)
     billed_by_code = {r["matter_code"]: r["invoiced_to_date"] for r in matter_earnings_rows}
+    annual_billed_by_code = attribute_annual_billed_to_single_matter(matter_rows, client_invoiced_rows or [])
 
     collected_by_key: dict[str, float] = defaultdict(float)
     for r in cash_receipt_rows:
@@ -424,6 +464,12 @@ def build_originations_by_matter_originator_year(
     for r in origination_rows:
         matter_code, match_type = bridge_matter(r["client_name"], r["matter_name"], exact_index, client_index)
         billed = billed_by_code.get(matter_code) if matter_code else None
+        billed_source = "matter_earnings (life-to-date)"
+        if billed is None and matter_code and matter_code in annual_billed_by_code:
+            annual = annual_billed_by_code[matter_code]
+            if annual["year"] == year:
+                billed = annual["annual_billed"]
+                billed_source = f"annual billed, single-matter client ({annual['year']})"
         collected = collected_by_key.get(normalize_join_key(r["client_name"], r["matter_name"]))
 
         row = {
@@ -436,6 +482,7 @@ def build_originations_by_matter_originator_year(
             "attorney": r["attorney"],
             "credit_fraction": r["credit_fraction"],
             "billed_amount": billed,
+            "billed_source": billed_source if billed is not None else None,
             "collected_amount": collected,
             "reimbursements": 0.0,
             "originator_costs": 0.0,
@@ -471,8 +518,7 @@ def build_originations_by_matter_originator_year(
         row["origination_credit_collected"] = round(r["credit_fraction"] * result["total_take_home"], 2)
         row["data_status"] = (
             f"Dollarized (collected basis, {match_type} match); Reimbursements and Originator Costs assumed $0 "
-            "(no source yet); billed amount is matter_earnings life-to-date, not a true annual figure -- see "
-            "outstanding data needs"
+            f"(no source yet); billed amount (Cost Basis) is from {billed_source} -- see outstanding data needs"
         )
         out.append(row)
 
@@ -559,18 +605,23 @@ Outstanding data needs -- originations model
    dropped off the active list. Do (a) regardless -- it unblocks
    everything else on this list and removes the guesswork in (b).
 
-2. Collected amount by matter, at scale (billed amount coverage just
-   improved a lot). Cost Basis uses matter_earnings' invoiced_to_date,
-   now merged from two reports: the NTE Tracking Report (cap-set matters
-   only) and the plain Matter Earnings report (every matter with JTD
-   activity -- 163 matters in the file provided, a real jump from ~42).
-   Collected Amount still uses cash_receipts, which is matter-level and
-   real but only pulled for the current weekly/monthly snapshot -- a
-   full fiscal year of history is needed before the matched-and-billed
-   rows can actually dollarize. Both billed and collected are still JTD
-   (life-to-date) rather than split by year, which "originations by
-   year" ultimately needs -- see a "Billing History by Matter" report
-   (by fiscal year) as the eventual fix for the billed side.
+2. Collected amount by matter, at scale -- this is now the ONLY thing
+   blocking dollarization for an already-matched, already-billed row.
+   Billed amount coverage has improved twice: matter_earnings merges the
+   NTE Tracking Report (cap-set matters only) with the plain Matter
+   Earnings report (every matter with JTD activity -- 163 matters in the
+   file provided, a real jump from ~42), and
+   attribute_annual_billed_to_single_matter() adds a real ANNUAL (not
+   life-to-date) billed figure from the "<Entity> Invoiced ..." reports
+   for clients with exactly one matter (client grain only -- a
+   multi-matter client's total can't be safely split by matter from that
+   report alone). Collected Amount still uses cash_receipts, which is
+   matter-level and real but has only ever been pulled for the current
+   weekly/monthly snapshot -- a full fiscal year of history is the single
+   highest-leverage pull left. Matter-level billed is still JTD for most
+   matters (not split by year) -- a "Billing History by Matter" report
+   (by fiscal year) would fix that properly, but isn't blocking
+   dollarization the way Collected Amount is.
 
 3. Real Reimbursements and Originator Costs data. Both currently default
    to $0 in every calculated row:
@@ -670,7 +721,7 @@ def write_processed(
 
 
 if __name__ == "__main__":
-    from etl import parse_matter_earnings, parse_matter_earnings_full, parse_matter_list, parse_originations, parse_receipts
+    from etl import parse_client_invoiced_annual, parse_matter_earnings, parse_matter_earnings_full, parse_matter_list, parse_originations, parse_receipts
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -685,6 +736,7 @@ if __name__ == "__main__":
     matter_earnings_by_code = {r["matter_code"]: r for r in parse_matter_earnings.parse()}
     matter_earnings_by_code.update({r["matter_code"]: r for r in parse_matter_earnings_full.parse()})
     matter_earnings_rows = list(matter_earnings_by_code.values())
+    client_invoiced_rows = parse_client_invoiced_annual.parse()
     try:
         cash_receipt_rows = parse_receipts.parse()
     except FileNotFoundError:
@@ -693,7 +745,8 @@ if __name__ == "__main__":
     project_list = build_project_list_by_entity(matter_rows)
     origination_pct = build_origination_pct_by_matter(origination_rows)
     origination_by_year = build_originations_by_matter_originator_year(
-        origination_rows, matter_rows, matter_earnings_rows, cash_receipt_rows, config.ORIGINATIONS_YEAR
+        origination_rows, matter_rows, matter_earnings_rows, cash_receipt_rows, config.ORIGINATIONS_YEAR,
+        client_invoiced_rows,
     )
     attorney_summary = build_attorney_summary_by_entity(origination_rows, origination_by_year)
 

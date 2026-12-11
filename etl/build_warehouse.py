@@ -44,6 +44,7 @@ from etl import (
     parse_ar_aging_workbook,
     parse_ar_detail,
     parse_ar_summary,
+    parse_client_invoiced_annual,
     parse_earnings,
     parse_gbnf,
     parse_employee_cost,
@@ -226,6 +227,14 @@ def build(snapshot_date: date | None = None) -> Path:
     matter_earnings_rows = list(matter_earnings_by_code.values())
     _create_table(con, "matter_earnings", matter_earnings_rows, snapshot_date)
 
+    # --- Client Invoiced (annual, by entity) -- real calendar-year billed
+    # $ by client (not matter), used as a Cost Basis fallback for
+    # single-matter clients when matter_earnings has nothing -- see
+    # etl/build_originations_model.py::attribute_annual_billed_to_single_matter ---
+    client_invoiced_rows = parse_client_invoiced_annual.parse()
+    parse_client_invoiced_annual.write_processed(client_invoiced_rows)
+    _create_table(con, "client_invoiced_annual", client_invoiced_rows, snapshot_date)
+
     # --- Matter master list (matter code -> client -> entity -> org) ----
     matter_rows = parse_matter_list.parse()
     parse_matter_list.write_processed(matter_rows)
@@ -244,7 +253,8 @@ def build(snapshot_date: date | None = None) -> Path:
     project_list_rows = build_originations_model.build_project_list_by_entity(matter_rows)
     origination_pct_rows = build_originations_model.build_origination_pct_by_matter(origination_rows)
     origination_by_year_rows = build_originations_model.build_originations_by_matter_originator_year(
-        origination_rows, matter_rows, matter_earnings_rows, receipt_rows, config.ORIGINATIONS_YEAR
+        origination_rows, matter_rows, matter_earnings_rows, receipt_rows, config.ORIGINATIONS_YEAR,
+        client_invoiced_rows,
     )
     attorney_summary_rows = build_originations_model.build_attorney_summary_by_entity(
         origination_rows, origination_by_year_rows

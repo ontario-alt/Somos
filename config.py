@@ -99,6 +99,13 @@ SOURCE_FILE_PATTERNS = {
     # to "Earnings" (not just both words somewhere in the name) so it
     # doesn't also match a differently-worded NTE Tracking Report file.
     "matter_earnings_full": ["*Matter_Earnings*.xlsx", "*Matter Earnings*.xlsx"],
+    # "<Entity> Invoiced <month range> <year>" export (one file per
+    # entity, "LLC" or "LLP" in the filename) -- etl/parse_client_invoiced_annual.py.
+    # Real annual (not life-to-date) billed $, but client grain, not
+    # matter grain. Scoped to "Invoiced" with "LLC"/"LLP" in the name so
+    # it doesn't also match the differently-shaped "Total Invoiced ..."
+    # multi-tab workbooks.
+    "client_invoiced_annual": ["*LLC*Invoiced*.xlsx", "*LLP*Invoiced*.xlsx"],
 }
 
 # The NTE Tracking Report only covers matters with a not-to-exceed cap
